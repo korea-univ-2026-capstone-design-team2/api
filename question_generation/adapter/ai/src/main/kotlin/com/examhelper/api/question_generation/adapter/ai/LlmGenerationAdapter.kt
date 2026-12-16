@@ -251,9 +251,6 @@ class LlmGenerationAdapter(
         exception: Throwable,
     ): Boolean = exception is OpenAIIoException || exception is IOException || exception is TimeoutException
 
-    private fun hasPermanentSslError(causes: List<Throwable>): Boolean =
-        causes.any { it is SSLHandshakeException || it is SSLPeerUnverifiedException }
-
     private fun isQuotaExceeded(exception: OpenAIServiceException): Boolean =
         exception.code().orElse("") == "insufficient_quota" ||
                 exception.type().orElse("") == "insufficient_quota"
