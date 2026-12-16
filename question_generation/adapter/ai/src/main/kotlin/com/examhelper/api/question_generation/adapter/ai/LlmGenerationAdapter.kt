@@ -65,32 +65,33 @@ class LlmGenerationAdapter(
 
     // ── 문제 생성 ─────────────────────────────
 
-    override suspend fun generate(
-        command: LlmGenerationCommand,
-    ): LlmGenerationResult {
+    override suspend fun generate(command: LlmGenerationCommand): LlmGenerationResult {
         val measurement = metrics.startGeneration()
 
         try {
             val prompt = Prompt(
                 SystemMessage(systemPrompt),
-                UserMessage(
-                    promptAssembler.assembleUserPrompt(command),
-                ),
+                UserMessage(promptAssembler.assembleUserPrompt(command)),
             )
 
-            val (llmCallResult, response) =
-                retryExecutor.execute(retryProperties.llm) {
-                    val result = callLlm(prompt)
-                    result to parseResponse(result.rawJson)
-                }
+            val result = retryExecutor.execute(retryProperties.llm) {
+                val callResult = callLlm(prompt)
+
+                ParsedLlmResponse(
+                    callResult = callResult,
+                    response = parseResponse(callResult.rawJson),
+                )
+            }
 
             val usage = tokenUsageMapper.toDomain(
-                llmCallResult.model,
-                llmCallResult.usage,
+                result.callResult.model,
+                result.callResult.usage,
             )
 
-            return responseMapper.toDomain(response, usage)
-
+            return responseMapper.toDomain(
+                result.response,
+                usage,
+            )
         } finally {
             measurement.stop()
         }
@@ -98,9 +99,27 @@ class LlmGenerationAdapter(
 
     // ── Non-blocking LLM 호출 ──────────────────
 
-    private suspend fun callLlm(
-        prompt: Prompt,
-    ): LlmCallResult {
+    private suspend fun callLlm(prompt: Prompt): LlmCallResult {
+        return toLlmCallResult(collectLlmStream(prompt))
+    }
+
+    private fun toLlmCallResult(result: LlmStreamResult): LlmCallResult {
+        validateFinishReason(result.finishReason)
+
+        if (result.content.isBlank()) throw LlmGenerationException.Retryable.EmptyResponse()
+
+        val usage = result.usage ?: throw LlmGenerationException.NonRetryable.MissingUsage()
+        val model = result.model ?: chatModel.options.model?.takeIf { it.isNotBlank() }
+        ?: throw LlmGenerationException.NonRetryable.MissingModel()
+
+        return LlmCallResult(
+            rawJson = result.content,
+            usage = usage,
+            model = model,
+        )
+    }
+
+    private suspend fun collectLlmStream(prompt: Prompt): LlmStreamResult {
         val content = StringBuilder()
 
         var usage: Usage? = null
@@ -115,26 +134,15 @@ class LlmGenerationAdapter(
                     val metadata = response.metadata
 
                     response.result?.let { generation ->
-                        generation.output.text
-                            ?.let(content::append)
-
+                        generation.output.text?.let(content::append)
                         generation.metadata.finishReason
-                            ?.takeIf {
-                                it.isNotBlank() && it != "_UNKNOWN"
-                            }
+                            ?.let(::normalizeFinishReason)
                             ?.let { finishReason = it }
                     }
 
-                    val currentUsage = metadata.usage
+                    if (metadata.usage.totalTokens > 0) usage = metadata.usage
 
-                    if (currentUsage.totalTokens > 0) {
-                        usage = currentUsage
-                    }
-
-                    metadata.model
-                        .orEmpty()
-                        .takeIf { it.isNotBlank() }
-                        ?.let { model = it }
+                    metadata.model.takeIf { it.isNotBlank() }?.let { model = it }
                 }
 
             streamCompleted = true
@@ -157,30 +165,18 @@ class LlmGenerationAdapter(
             )
         }
 
-        validateFinishReason(finishReason)
-
-        if (content.isBlank()) {
-            throw LlmGenerationException.Retryable.EmptyResponse()
-        }
-
-        val resolvedUsage = usage
-            ?: throw LlmGenerationException.NonRetryable.MissingUsage()
-
-        val resolvedModel = model
-            ?: chatModel.options.model
-                ?.takeIf { it.isNotBlank() }
-            ?: throw LlmGenerationException.NonRetryable.MissingModel()
-
-        return LlmCallResult(
-            rawJson = content.toString(),
-            usage = resolvedUsage,
-            model = resolvedModel,
+        return LlmStreamResult(
+            content = content.toString(),
+            usage = usage,
+            model = model,
+            finishReason = finishReason,
         )
     }
 
     // ── 응답 종료 상태 검증 ────────────────────
+
     private fun validateFinishReason(finishReason: String?): Unit =
-        when (val reason = finishReason?.trim()?.lowercase()) {
+        when (finishReason) {
             "stop" -> Unit
             "length" -> throw LlmGenerationException.NonRetryable.OutputTokenLimitExceeded()
             "content_filter" ->
@@ -189,8 +185,11 @@ class LlmGenerationAdapter(
                 )
             "tool_calls", "function_call" -> throw LlmGenerationException.NonRetryable.UnexpectedToolCall()
             null, "", "_unknown" -> throw LlmGenerationException.Retryable.IncompleteResponse()
-            else -> throw LlmGenerationException.NonRetryable.UnsupportedFinishReason(reason)
+            else -> throw LlmGenerationException.NonRetryable.UnsupportedFinishReason(finishReason)
         }
+
+    private fun normalizeFinishReason(finishReason: String?): String? =
+        finishReason?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "_unknown" }
 
     // ── API 예외 분류 ──────────────────────────
 
@@ -335,16 +334,25 @@ class LlmGenerationAdapter(
 
             response ?: throw LlmGenerationException.Retryable
                 .ResponseParseFailed(
-                    IllegalArgumentException(
-                        "LLM JSON 응답이 null입니다.",
-                    ),
+                    IllegalArgumentException("LLM JSON 응답이 null입니다."),
                 )
 
         } catch (ex: JacksonException) {
-            throw LlmGenerationException.Retryable
-                .ResponseParseFailed(ex)
+            throw LlmGenerationException.Retryable.ResponseParseFailed(ex)
         }
     }
+
+    private data class ParsedLlmResponse(
+        val callResult: LlmCallResult,
+        val response: LlmGenerationResponse,
+    )
+
+    private data class LlmStreamResult(
+        val content: String,
+        val usage: Usage?,
+        val model: String?,
+        val finishReason: String?,
+    )
 
     private data class LlmCallResult(
         val rawJson: String,
