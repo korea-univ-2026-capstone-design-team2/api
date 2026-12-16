@@ -12,8 +12,6 @@ import com.examhelper.api.question_generation.port.outbound.command.LlmGeneratio
 import com.examhelper.api.question_generation.port.outbound.result.LlmGenerationResult
 import com.openai.errors.OpenAIIoException
 import com.openai.errors.OpenAIServiceException
-import io.micrometer.core.instrument.MeterRegistry
-import io.micrometer.core.instrument.Timer
 import mu.KotlinLogging
 import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.UserMessage
@@ -48,7 +46,6 @@ class LlmGenerationAdapter(
     private val objectMapper: ObjectMapper,
     resourceLoader: ResourceLoader,
     private val metrics: LlmGenerationMetrics,
-    private val meterRegistry: MeterRegistry,
     private val retryExecutor: RetryExecutor,
     private val retryProperties: LlmRetryProperties,
 ) : LlmGenerationPort {
@@ -58,14 +55,6 @@ class LlmGenerationAdapter(
     private val systemPrompt: String = resourceLoader
         .getResource("classpath:prompts/question-generation.system.prompt")
         .getContentAsString(Charsets.UTF_8)
-
-    private val observedTokens = meterRegistry.counter(
-        "llm.generation.attempt.tokens",
-    )
-
-    private val missingUsageAttempts = meterRegistry.counter(
-        "llm.generation.attempt.usage.missing",
-    )
 
     init {
         val options = chatModel.options as? OpenAiChatOptions
@@ -81,7 +70,7 @@ class LlmGenerationAdapter(
     override suspend fun generate(
         command: LlmGenerationCommand,
     ): LlmGenerationResult {
-        val sample = Timer.start(meterRegistry)
+        val measurement = metrics.startGeneration()
 
         try {
             val prompt = Prompt(
@@ -105,7 +94,7 @@ class LlmGenerationAdapter(
             return responseMapper.toDomain(response, usage)
 
         } finally {
-            sample.stop(metrics.generationTimer)
+            measurement.stop()
         }
     }
 
@@ -119,6 +108,7 @@ class LlmGenerationAdapter(
         var usage: Usage? = null
         var model: String? = null
         var finishReason: String? = null
+        var streamCompleted = false
 
         try {
             chatModel.stream(prompt)
@@ -149,6 +139,8 @@ class LlmGenerationAdapter(
                         ?.let { model = it }
                 }
 
+            streamCompleted = true
+
         } catch (ex: CancellationException) {
             throw ex
 
@@ -159,7 +151,10 @@ class LlmGenerationAdapter(
             throw classifyApiException(ex)
 
         } finally {
-            recordAttemptUsage(usage)
+            metrics.recordAttemptUsage(
+                totalTokens = usage?.totalTokens,
+                streamCompleted = streamCompleted,
+            )
         }
 
         validateFinishReason(finishReason)
@@ -345,26 +340,6 @@ class LlmGenerationAdapter(
             throw LlmGenerationException.Retryable
                 .ResponseParseFailed(ex)
         }
-    }
-
-    // ── 호출 시도별 Usage 관측 ──────────────────
-
-    private fun recordAttemptUsage(
-        usage: Usage?,
-    ) {
-        if (usage == null) {
-            missingUsageAttempts.increment()
-
-            logger.warn {
-                "LLM 호출의 토큰 사용량을 확인할 수 없습니다."
-            }
-
-            return
-        }
-
-        observedTokens.increment(
-            usage.totalTokens.toDouble(),
-        )
     }
 
     private data class LlmCallResult(
