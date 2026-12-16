@@ -31,8 +31,6 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
-import java.util.concurrent.CompletionException
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -141,14 +139,16 @@ class LlmGenerationAdapter(
 
             streamCompleted = true
 
-        } catch (ex: CancellationException) {
-            throw ex
-
-        } catch (ex: LlmGenerationException) {
-            throw ex
-
         } catch (ex: Exception) {
-            throw classifyApiException(ex)
+            val classified = classifyApiException(ex)
+
+            logger.warn(ex) {
+                "LLM API 호출 실패: " +
+                        "type=${classified.javaClass.simpleName}, " +
+                        "retryable=${classified is LlmGenerationException.Retryable}"
+            }
+
+            throw classified
 
         } finally {
             metrics.recordAttemptUsage(
@@ -196,38 +196,45 @@ class LlmGenerationAdapter(
 
     private fun classifyApiException(
         exception: Exception,
-    ): LlmGenerationException =
-        when (val cause = unwrapAsyncException(exception)) {
-            is CancellationException -> throw cause
-            is LlmGenerationException -> cause
-            is OpenAIServiceException -> classifyServiceException(cause)
+    ): LlmGenerationException {
+        val causes = getCauseChain(exception)
 
-            is OpenAIIoException,
-            is IOException,
-            is TimeoutException -> classifyNetworkException(cause)
+        var generationException: LlmGenerationException? = null
+        var serviceException: OpenAIServiceException? = null
+        var networkException: Throwable? = null
+        var hasPermanentSslError = false
 
+        for (cause in causes) {
+            when (cause) {
+                is CancellationException -> throw cause
+                is LlmGenerationException -> if (generationException == null) generationException = cause
+                is OpenAIServiceException -> if (serviceException == null) serviceException = cause
+            }
+
+            if (networkException == null && isNetworkException(cause)) networkException = cause
+
+            if (cause is SSLHandshakeException || cause is SSLPeerUnverifiedException) {
+                hasPermanentSslError = true
+            }
+        }
+
+        generationException?.let { return it }
+        serviceException?.let { return classifyServiceException(it) }
+        networkException?.let { return classifyNetworkException(it, hasPermanentSslError) }
+
+        return LlmGenerationException.NonRetryable.ApiCallFailed(exception)
+    }
+
+    private fun classifyServiceException(exception: OpenAIServiceException): LlmGenerationException =
+        when (exception.statusCode()) {
+            429 -> classifyRateLimitException(exception)
+            408, 409, in 500..599 -> LlmGenerationException.Retryable.ApiCallFailed(exception)
             else -> LlmGenerationException.NonRetryable.ApiCallFailed(exception)
         }
 
-    private fun classifyServiceException(
-        exception: OpenAIServiceException,
-    ): LlmGenerationException =
-        when (exception.statusCode()) {
-            429 -> classifyRateLimitException(exception)
-
-            408, 409, in 500..599 ->
-                LlmGenerationException.Retryable.ApiCallFailed(exception)
-
-            else ->
-                LlmGenerationException.NonRetryable.ApiCallFailed(exception)
-        }
-
-    private fun classifyRateLimitException(
-        exception: OpenAIServiceException,
-    ): LlmGenerationException =
-        if (isQuotaExceeded(exception)) {
-            LlmGenerationException.NonRetryable.QuotaExceeded(exception)
-        } else {
+    private fun classifyRateLimitException(exception: OpenAIServiceException): LlmGenerationException =
+        if (isQuotaExceeded(exception)) LlmGenerationException.NonRetryable.QuotaExceeded(exception)
+        else {
             LlmGenerationException.Retryable.RateLimited(
                 retryAfterMillis = resolveRetryAfterMillis(exception),
                 cause = exception,
@@ -236,41 +243,38 @@ class LlmGenerationAdapter(
 
     private fun classifyNetworkException(
         exception: Throwable,
+        hasPermanentSslError: Boolean
     ): LlmGenerationException =
-        if (hasPermanentSslError(exception)) {
-            LlmGenerationException.NonRetryable.ApiCallFailed(exception)
-        } else {
-            LlmGenerationException.Retryable.ApiCallFailed(exception)
-        }
+        if (hasPermanentSslError) LlmGenerationException.NonRetryable.ApiCallFailed(exception)
+        else LlmGenerationException.Retryable.ApiCallFailed(exception)
 
-    private fun hasPermanentSslError(
+    private fun isNetworkException(
         exception: Throwable,
-    ): Boolean =
-        generateSequence(exception) { it.cause }
-            .any {
-                it is SSLHandshakeException ||
-                        it is SSLPeerUnverifiedException
-            }
+    ): Boolean = exception is OpenAIIoException || exception is IOException || exception is TimeoutException
 
-    private fun isQuotaExceeded(
-        exception: OpenAIServiceException,
-    ): Boolean =
+    private fun hasPermanentSslError(causes: List<Throwable>): Boolean =
+        causes.any { it is SSLHandshakeException || it is SSLPeerUnverifiedException }
+
+    private fun isQuotaExceeded(exception: OpenAIServiceException): Boolean =
         exception.code().orElse("") == "insufficient_quota" ||
                 exception.type().orElse("") == "insufficient_quota"
 
-    private fun unwrapAsyncException(
-        exception: Throwable,
-    ): Throwable {
-        var cause = exception
+    private fun getCauseChain(exception: Throwable): List<Throwable> {
+        val causes = mutableListOf<Throwable>()
+        var current: Throwable? = exception
 
-        while (cause is CompletionException ||
-            cause is ExecutionException
-        ) {
-            cause = cause.cause ?: break
+        while (current != null) {
+            val cause = current
+
+            if (causes.any { it === cause }) break
+
+            causes.add(cause)
+            current = cause.cause
         }
 
-        return cause
+        return causes
     }
+
     // ── Retry-After 헤더 추출 ──────────────────
 
     private fun resolveRetryAfterMillis(
