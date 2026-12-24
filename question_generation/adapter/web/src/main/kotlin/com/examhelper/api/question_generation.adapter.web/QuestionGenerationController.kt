@@ -52,11 +52,11 @@ class QuestionGenerationController(
     @GetMapping("/{generationId}")
     @Operation(summary = "문제 생성 상태 조회")
     fun get(
-        @PathVariable generationId: String,
+        @PathVariable generationId: Long,
         @AuthenticationPrincipal memberId: Long
     ): ResponseEntity<ApiResponse.Success<GetQuestionGenerationResDto>> {
         val view = getQuestionGenerationUseCase.execute(
-            generationId = QuestionGenerationId(generationId.toLong()),
+            generationId = QuestionGenerationId(generationId),
             memberId = MemberId(memberId),
         )
 
@@ -68,10 +68,10 @@ class QuestionGenerationController(
         produces = [MediaType.TEXT_EVENT_STREAM_VALUE]
     )
     fun subscribe(
-        @PathVariable generationId: String,
+        @PathVariable generationId: Long,
         @AuthenticationPrincipal memberId: Long
     ): SseEmitter {
-        val id = QuestionGenerationId(generationId.toLong())
+        val id = QuestionGenerationId(generationId)
         val owner = MemberId(memberId)
         // 남의 생성이면 구독을 만들기 전에 거절한다
         getQuestionGenerationUseCase.execute(id, owner)
@@ -97,7 +97,7 @@ class QuestionGenerationController(
 
     @PostMapping("/ingest")
     fun ingest(
-        @RequestBody request: IngestFrameReqDto
+        @RequestBody @Valid request: IngestFrameReqDto
     ): ResponseEntity<ApiResponse.Success<Unit>> {
         ingestFrameUseCase.execute(request.toCommand())
         val data = ApiResponse.Success(Unit)

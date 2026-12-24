@@ -2,8 +2,10 @@ package com.examhelper.api.auth.adapter.web
 
 import com.examhelper.api.auth.port.outbound.JwtTokenProviderPort
 import jakarta.servlet.DispatcherType
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
@@ -16,13 +18,15 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity // 🟢 스프링 시큐리티의 웹 보안 기능을 활성화합니다.
 class SecurityConfig(
     // 필터에 주입해 줄 포트를 가져옵니다.
-    private val jwtTokenProviderPort: JwtTokenProviderPort
+    private val jwtTokenProviderPort: JwtTokenProviderPort,
+    @Value("\${app.security.admin-member-ids:}")
+    private val adminMemberIds: Set<Long>,
 ) {
     @Bean
     fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
 
         // 1. 우리가 만든 문지기 객체 생성
-        val jwtFilter = JwtAuthenticationFilter(jwtTokenProviderPort)
+        val jwtFilter = JwtAuthenticationFilter(jwtTokenProviderPort, adminMemberIds)
 
         http
             // 2. REST API 전용 설정 (불필요한 기본 기능 끄기)
@@ -44,17 +48,21 @@ class SecurityConfig(
             .authorizeHttpRequests { auth ->
                 // SSE 종료 등 재디스패치에는 JWT 필터가 다시 돌지 않는다 (최초 요청에서 이미 인가됨)
                 auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                auth.requestMatchers("/question-generations", "/question-generations/**").authenticated()
+                // 프레임은 모든 회원의 생성 결과에 영향을 주므로 관리자만 적재한다
+                auth.requestMatchers(HttpMethod.POST, "/question-generations/ingest").hasRole("ADMIN")
+                // 상세 조회는 소유자를 가리지 않고 정답과 해설까지 반환하는 관리용 API다
+                auth.requestMatchers("/questions/*/detail").hasRole("ADMIN")
 
                 // 로그인이나 최초 회원가입 API는 토큰이 없어도 패스! (누구나 접근 가능)
                 auth.requestMatchers("/auth/**").permitAll()
+                auth.requestMatchers("/health").permitAll()
                 auth.requestMatchers("/swagger-ui/**").permitAll()
-                auth.requestMatchers("/v3/api-docs/**").permitAll()
+                auth.requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                 auth.requestMatchers("/favicon.ico").permitAll()
                 auth.requestMatchers("/actuator/**").permitAll()
 
-                // 💡 그 외의 모든 요청(특히 /members/me)은 무조건 인증(토큰)을 거쳐야 한다!
-                auth.anyRequest().permitAll()
+                // 💡 그 외의 모든 요청은 무조건 인증(토큰)을 거쳐야 한다!
+                auth.anyRequest().authenticated()
             }
 
             // 5. ⭐️ 문지기 배치: 우리의 JWT 필터를 스프링의 기본 인증 필터 '앞에' 세웁니다.

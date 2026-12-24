@@ -8,9 +8,13 @@ import com.examhelper.api.kernel.type.Subject
 import com.examhelper.api.kernel.type.TopicCategory
 import com.examhelper.api.question_generation.port.inbound.command.GenerateQuestionCommand
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
 
 data class GenerateQuestionReqDto(
     @field:NotBlank(message = "subject는 필수입니다")
@@ -29,9 +33,11 @@ data class GenerateQuestionReqDto(
     @Schema(description = "주제 카테고리: null이면 random", example = "HISTORY")
     val topicCategory: String?,
 
+    @field:Size(max = 100, message = "topicKeyword는 100자 이하여야 합니다")
     @Schema(description = "주제 키워드 (선택): null이면 random", example = "")
     val topicKeyword: String?,
 
+    @field:Size(max = 500, message = "topicDescription은 500자 이하여야 합니다")
     @Schema(description = "주제 설명 (선택): null이면 random", example = "")
     val topicDescription: String?,
 
@@ -40,6 +46,12 @@ data class GenerateQuestionReqDto(
     @Schema(description = "생성할 문항 수", example = "1")
     val quantity: Int
 ) {
+    // questionType이 null이면 세부 유형에 맞춰 READING으로 정해진다
+    @get:AssertTrue(message = "questionSubType은 READING 유형에서만 지정할 수 있습니다")
+    @get:Schema(hidden = true)
+    val isSubTypeAllowed: Boolean
+        get() = questionSubType == null || questionType == null || questionType == QuestionType.READING.name
+
     fun toCommand(memberId: Long): GenerateQuestionCommand {
         return GenerateQuestionCommand(
             memberId = MemberId(memberId),
@@ -56,7 +68,8 @@ data class GenerateQuestionReqDto(
 
     private inline fun <reified T : Enum<T>> enumValueOrThrow(value: String): T =
         enumValues<T>().find { it.name == value }
-            ?: throw IllegalArgumentException(
+            ?: throw ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
                 "유효하지 않은 값: '$value'. 허용값: ${enumValues<T>().joinToString { it.name }}"
             )
 }

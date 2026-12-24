@@ -25,7 +25,7 @@ data class GenerateExamResDto(
             GenerateExamResDto(
                 examId = result.examId.value.toString(),
                 status = result.status,
-                generationId = result.generationId?.value.toString(),
+                generationId = result.generationId?.let { it.value.toString() },
                 successCount = result.successCount,
                 failCount = result.failCount
             )

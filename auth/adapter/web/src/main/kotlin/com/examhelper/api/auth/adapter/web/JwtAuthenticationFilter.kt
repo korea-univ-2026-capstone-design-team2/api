@@ -5,11 +5,13 @@ import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.filter.OncePerRequestFilter
 
 class JwtAuthenticationFilter(
-    private val jwtTokenProviderPort: JwtTokenProviderPort
+    private val jwtTokenProviderPort: JwtTokenProviderPort,
+    private val adminMemberIds: Set<Long>,
 ) : OncePerRequestFilter() { // 모든 요청마다 딱 한 번씩만 수행되는 시큐리티 필터
 
     override fun doFilterInternal(
@@ -33,7 +35,8 @@ class JwtAuthenticationFilter(
                 val authentication = UsernamePasswordAuthenticationToken(
                     memberId.value, // Principal 객체로 Long ID 할당
                     null,
-                    listOf() // 권한 목록 (현재는 비어둠)
+                    // 회원에 역할이 없으므로 설정에 등록한 회원만 관리자로 본다
+                    if (memberId.value in adminMemberIds) listOf(SimpleGrantedAuthority("ROLE_ADMIN")) else listOf()
                 )
                 SecurityContextHolder.getContext().authentication = authentication
             }
