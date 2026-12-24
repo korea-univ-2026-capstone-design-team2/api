@@ -15,6 +15,7 @@ import com.examhelper.api.kernel.type.DifficultyLevel
 import com.examhelper.api.kernel.type.QuestionType
 import com.examhelper.api.kernel.type.Subject
 import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -38,7 +39,7 @@ class ExamController(
     @PostMapping
     @GenerateExamDocs
     fun generateExam(
-        @RequestBody request: GenerateExamReqDto,
+        @RequestBody @Valid request: GenerateExamReqDto,
         @AuthenticationPrincipal memberId: Long
     ): ResponseEntity<ApiResponse.Success<GenerateExamResDto>> {
         val result = generateExamUseCase.execute(request.toCommand(memberId))

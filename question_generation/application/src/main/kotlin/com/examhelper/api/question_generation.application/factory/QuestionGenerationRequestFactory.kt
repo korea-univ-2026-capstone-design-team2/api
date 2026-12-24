@@ -12,7 +12,10 @@ import org.springframework.stereotype.Component
 @Component
 class QuestionGenerationRequestFactory {
     fun create(command: GenerateQuestionCommand): QuestionGenerationRequest {
-        val questionType = command.questionType ?: QuestionType.entries.random()
+        // 세부 유형만 지정하면 세부 유형을 가질 수 있는 READING으로 정한다
+        val questionType = command.questionType
+            ?: command.questionSubType?.let { QuestionType.READING }
+            ?: QuestionType.entries.random()
 
         val questionSubType = resolveQuestionSubType(
                 questionType = questionType,
