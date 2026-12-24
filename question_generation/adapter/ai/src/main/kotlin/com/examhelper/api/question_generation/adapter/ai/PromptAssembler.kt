@@ -132,7 +132,8 @@ class PromptAssembler {
     private fun StringBuilder.appendGenerationRules() {
         appendLine()
         appendLine("[GENERATION_RULES]")
-        appendLine("- Preserve reasoning structure, trap patterns, and difficulty from the reference frame.")
+        appendLine("- Preserve reasoning structure and trap patterns from the reference frame.")
+        appendLine("- If the reference frame's QUESTION_SUBTYPE or DIFFICULTY differs from [GENERATION_REQUEST], follow [GENERATION_REQUEST].")
         appendLine("- The subject matter must be drawn ONLY from TOPIC_CATEGORY/TOPIC_KEYWORD specified in [GENERATION_REQUEST] above.")
         appendLine("- Reference frames provide reasoning structure ONLY. They contain no subject-matter information in this prompt.")
         appendLine("- Generate entirely new subject matter and entities.")
