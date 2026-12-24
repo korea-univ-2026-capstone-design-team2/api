@@ -20,22 +20,19 @@ import com.examhelper.api.question_generation.port.outbound.result.LlmExplanatio
 import com.examhelper.api.question_generation.port.outbound.result.LlmQuestionResult
 import com.examhelper.api.question_generation.port.outbound.result.LlmSharedContextResult
 import com.examhelper.api.question_generation.port.outbound.result.QuestionCreationResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.springframework.stereotype.Component
 
 @Component
 class QuestionCreationAdapter(
     private val createQuestionGroupUseCase: CreateQuestionUseCase
 ) : QuestionCreationPort {
-    override suspend fun create(command: QuestionCreationCommand): QuestionCreationResult =
-        withContext(Dispatchers.IO) {
-            val result = createQuestionGroupUseCase.execute(command.toCreateQuestionCommand())
-            QuestionCreationResult(
-                questionId = QuestionId(result.questionId),
-                questionItemIds = result.questionItemIds.map { QuestionItemId(it) },
-            )
-        }
+    override fun create(command: QuestionCreationCommand): QuestionCreationResult {
+        val result = createQuestionGroupUseCase.execute(command.toCreateQuestionCommand())
+        return QuestionCreationResult(
+            questionId = QuestionId(result.questionId),
+            questionItemIds = result.questionItemIds.map { QuestionItemId(it) },
+        )
+    }
 
     private fun QuestionCreationCommand.toCreateQuestionCommand(): CreateQuestionCommand =
         CreateQuestionCommand(
