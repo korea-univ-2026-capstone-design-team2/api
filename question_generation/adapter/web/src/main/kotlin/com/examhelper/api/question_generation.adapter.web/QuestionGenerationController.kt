@@ -3,12 +3,16 @@ package com.examhelper.api.question_generation.adapter.web
 import com.examhelper.api.infrastructure.web.ApiResponse
 import com.examhelper.api.kernel.identifier.MemberId
 import com.examhelper.api.kernel.identifier.QuestionGenerationId
-import com.examhelper.api.question_generation.port.inbound.VerifyGenerationOwnerUseCase
+import com.examhelper.api.question_generation.port.inbound.GetQuestionGenerationUseCase
+import com.examhelper.api.question_generation.port.inbound.result.QuestionGenerationView
+import com.examhelper.api.question_generation.domain.type.QuestionGenerationStatus
+import com.examhelper.api.question_generation.adapter.web.response.GetQuestionGenerationResDto
 import com.examhelper.api.question_generation.adapter.web.request.GenerateQuestionReqDto
 import com.examhelper.api.question_generation.adapter.web.request.IngestFrameReqDto
 import com.examhelper.api.question_generation.adapter.web.response.GenerateQuestionResDto
 import com.examhelper.api.question_generation.port.inbound.GenerateQuestionUseCase
 import com.examhelper.api.question_generation.port.inbound.IngestFrameUseCase
+import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
@@ -29,7 +33,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 class QuestionGenerationController(
     private val generateQuestionUseCase: GenerateQuestionUseCase,
     private val ingestFrameUseCase: IngestFrameUseCase,
-    private val verifyGenerationOwnerUseCase: VerifyGenerationOwnerUseCase,
+    private val getQuestionGenerationUseCase: GetQuestionGenerationUseCase,
     private val registry: QuestionGenerationEmitterRegistry
 ) {
     // TODO: 코루틴 전환 시 suspend fun + 201 Created 로 변경
@@ -45,6 +49,20 @@ class QuestionGenerationController(
         return ResponseEntity.status(HttpStatus.CREATED).body(data)
     }
 
+    @GetMapping("/{generationId}")
+    @Operation(summary = "문제 생성 상태 조회")
+    fun get(
+        @PathVariable generationId: String,
+        @AuthenticationPrincipal memberId: Long
+    ): ResponseEntity<ApiResponse.Success<GetQuestionGenerationResDto>> {
+        val view = getQuestionGenerationUseCase.execute(
+            generationId = QuestionGenerationId(generationId.toLong()),
+            memberId = MemberId(memberId),
+        )
+
+        return ResponseEntity.ok(ApiResponse.Success(GetQuestionGenerationResDto.fromView(view)))
+    }
+
     @GetMapping(
         "/{generationId}/events",
         produces = [MediaType.TEXT_EVENT_STREAM_VALUE]
@@ -53,20 +71,28 @@ class QuestionGenerationController(
         @PathVariable generationId: String,
         @AuthenticationPrincipal memberId: Long
     ): SseEmitter {
-        verifyGenerationOwnerUseCase.execute(
-            generationId = QuestionGenerationId(generationId.toLong()),
-            memberId = MemberId(memberId),
-        )
+        val id = QuestionGenerationId(generationId.toLong())
+        val owner = MemberId(memberId)
+        // 남의 생성이면 구독을 만들기 전에 거절한다
+        getQuestionGenerationUseCase.execute(id, owner)
 
-        val emitter = registry.connect(generationId.toLong())
+        return registry.connect(id.value) {
+            getQuestionGenerationUseCase.execute(id, owner).toSseMessages()
+        }
+    }
 
-        registry.send(
-            generationId = generationId.toLong(),
-            eventName = "connected",
-            data = "connected",
-        )
+    // 구독 전이나 연결이 끊긴 동안의 결과를 다시 보낸다
+    private fun QuestionGenerationView.toSseMessages(): List<QuestionGenerationSseMessage> = buildList {
+        add(QuestionGenerationSseMessage.connected())
+        questionIds.forEach { add(QuestionGenerationSseMessage.questionGenerated(generationId.value, it.value)) }
 
-        return emitter
+        when (status) {
+            QuestionGenerationStatus.PENDING -> Unit
+            QuestionGenerationStatus.COMPLETED ->
+                add(QuestionGenerationSseMessage.completed(generationId.value, successCount, failureCount))
+            QuestionGenerationStatus.FAILED ->
+                add(QuestionGenerationSseMessage.failed(generationId.value, failureReason.orEmpty()))
+        }
     }
 
     @PostMapping("/ingest")

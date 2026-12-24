@@ -30,6 +30,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
@@ -50,6 +52,7 @@ class GenerateQuestionService(
     private val dispatcher: CoroutineDispatcher,
     private val applicationScope: CoroutineScope,
     private val domainEventPublisher: DomainEventPublisher,
+    private val settler: InterruptedGenerationSettler,
 ) : GenerateQuestionUseCase {
     private val logger = KotlinLogging.logger {}
 
@@ -93,11 +96,21 @@ class GenerateQuestionService(
             val results = generateQuestions(generation, frames)
             finalizeGeneration(generation, results)
         } catch (e: Exception) {
+            // 종료(shutdown)로 취소된 생성은 PENDING으로 두고 다음 기동 때 정리한다
+            currentCoroutineContext().ensureActive()
             logger.error(e) { "문제 생성 중 예외 발생: generationId=${generation.id}" }
-            // 종료 상태 저장이 롤백되면 DB는 PENDING인데 메모리 객체만 종료 상태이므로 PENDING 사본으로 실패 처리한다
-            failAndPublish(generation.pendingCopy(), "예기치 않은 오류: ${e.message}")
+            settleAfterError(generation, e)
         } finally {
             metricsPort.recordTotalDuration(System.currentTimeMillis() - start)
+        }
+    }
+
+    private fun settleAfterError(generation: QuestionGeneration, cause: Exception) {
+        try {
+            // 종료 상태 저장이 롤백되면 DB는 PENDING인데 메모리 객체만 종료 상태이므로 PENDING 사본으로 처리한다
+            settler.settle(generation.pendingCopy(), "예기치 않은 오류: ${cause.message}")
+        } catch (e: Exception) {
+            logger.error(e) { "종료 상태 저장 실패, 다음 기동 때 정리: generationId=${generation.id}" }
         }
     }
 
@@ -166,17 +179,25 @@ class GenerateQuestionService(
 
         val usage = llmResult.usage
 
-        domainEventPublisher.publish(
-            QuestionGenerationTokenUsedEvent(
-                generationId = generation.id.value,
-                memberId = generation.memberId.value,
-                model = usage.model,
-                promptTokens = usage.promptTokens,
-                completionTokens = usage.completionTokens,
-                totalTokens = usage.totalTokens,
-                occurredAt = Instant.now()
+        // 사용량 기록에 실패해도 이미 비용을 들인 문항은 저장한다. 로그의 값으로 나중에 보정할 수 있다
+        try {
+            domainEventPublisher.publish(
+                QuestionGenerationTokenUsedEvent(
+                    generationId = generation.id.value,
+                    memberId = generation.memberId.value,
+                    model = usage.model,
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    totalTokens = usage.totalTokens,
+                    occurredAt = Instant.now()
+                )
             )
-        )
+        } catch (e: Exception) {
+            logger.error(e) {
+                "토큰 사용량 이벤트 저장 실패: generationId=${generation.id}, index=$index, model=${usage.model}, " +
+                        "promptTokens=${usage.promptTokens}, completionTokens=${usage.completionTokens}"
+            }
+        }
 
         val questionId = runWithLog(generation.id, QuestionGenerationStep.QUESTION_CREATION, "index=$index") {
             writer.createQuestion(
@@ -247,20 +268,33 @@ class GenerateQuestionService(
         block: suspend () -> T,
     ): Result<T> {
         val start = System.currentTimeMillis()
-        return runCatching { block() }.also {
+        val result = try {
+            Result.success(block())
+        } catch (e: Throwable) {
+            // 취소는 실패로 바꾸지 않고 그대로 전파한다
+            currentCoroutineContext().ensureActive()
+            Result.failure(e)
+        }
+
+        // 스텝 로그는 진단용이므로 저장에 실패해도 생성은 계속한다
+        try {
             stepLogStore.save(
                 QuestionGenerationStepLog(
                     id = QuestionGenerationStepLogId(idGenerator.generateId()),
                     generationId = generationId,
                     step = step,
-                    status = if (it.isSuccess) QuestionGenerationStepStatus.SUCCESS
+                    status = if (result.isSuccess) QuestionGenerationStepStatus.SUCCESS
                     else QuestionGenerationStepStatus.FAILED,
                     durationMs = System.currentTimeMillis() - start,
-                    detail = it.exceptionOrNull()?.message ?: detail,
+                    detail = result.exceptionOrNull()?.message ?: detail,
                     occurredAt = Instant.now(),
                 )
             )
+        } catch (e: Exception) {
+            logger.warn(e) { "스텝 로그 저장 실패: generationId=$generationId, step=$step" }
         }
+
+        return result
     }
 
     private fun assignFrames(

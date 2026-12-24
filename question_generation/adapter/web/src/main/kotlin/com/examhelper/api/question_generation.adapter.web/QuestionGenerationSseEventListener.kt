@@ -1,6 +1,5 @@
 package com.examhelper.api.question_generation.adapter.web
 
-import com.examhelper.api.question_generation.adapter.web.response.QuestionGeneratedSseResponse
 import com.examhelper.api.kernel.event.GenerationCompletedEvent
 import com.examhelper.api.question_generation.domain.event.GenerationFailedEvent
 import com.examhelper.api.kernel.event.QuestionGeneratedEvent
@@ -16,11 +15,7 @@ class QuestionGenerationSseEventListener(
     fun handle(event: QuestionGeneratedEvent) {
         registry.send(
             generationId = event.generationId,
-            eventName = "question-generated",
-            data = QuestionGeneratedSseResponse(
-                generationId = event.generationId.toString(),
-                questionId = event.questionId.toString()
-            )
+            message = QuestionGenerationSseMessage.questionGenerated(event.generationId, event.questionId),
         )
     }
 
@@ -28,12 +23,11 @@ class QuestionGenerationSseEventListener(
     fun handle(event: GenerationCompletedEvent) {
         registry.send(
             generationId = event.generationId,
-            eventName = "generation-completed",
-            data = mapOf(
-                "generationId" to event.generationId.toString(),
-                "successCount" to event.successCount,
-                "failureCount" to event.failureCount,
-            )
+            message = QuestionGenerationSseMessage.completed(
+                generationId = event.generationId,
+                successCount = event.successCount,
+                failureCount = event.failureCount,
+            ),
         )
     }
 
@@ -41,11 +35,7 @@ class QuestionGenerationSseEventListener(
     fun handle(event: GenerationFailedEvent) {
         registry.send(
             generationId = event.generationId,
-            eventName = "generation-failed",
-            data = mapOf(
-                "generationId" to event.generationId.toString(),
-                "reason" to event.reason,
-            )
+            message = QuestionGenerationSseMessage.failed(event.generationId, event.reason),
         )
     }
 }
