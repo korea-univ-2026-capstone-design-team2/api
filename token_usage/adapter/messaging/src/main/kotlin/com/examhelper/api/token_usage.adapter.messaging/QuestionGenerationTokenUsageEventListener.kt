@@ -11,6 +11,7 @@ import com.examhelper.api.token_usage.port.inbound.command.RecordTokenUsageComma
 import mu.KotlinLogging
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.springframework.kafka.annotation.KafkaListener
+import org.springframework.kafka.support.Acknowledgment
 import org.springframework.stereotype.Component
 
 @Component
@@ -24,14 +25,17 @@ class QuestionGenerationTokenUsageEventListener(
         topics = ["psat.question-generation.token-used"],
         groupId = "examhelper-token-usage-group"
     )
-    fun handle(record: ConsumerRecord<String, String>) {
+    fun handle(
+        record: ConsumerRecord<String, String>,
+        ack: Acknowledgment,
+    ) {
         runCatching {
             val message = deserializer.deserialize(
                 record.value(),
                 QuestionGenerationTokenUsageMessage::class.java,
             )
             recordTokenUsageUseCase.execute(message.toCommand())
-
+            ack.acknowledge()
         }.onFailure { ex ->
             log.error(ex) { "Failed: topic=${record.topic()}, key=${record.key()}" }
             throw ex

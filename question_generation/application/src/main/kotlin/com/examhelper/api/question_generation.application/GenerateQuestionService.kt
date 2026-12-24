@@ -17,7 +17,6 @@ import com.examhelper.api.question_generation.port.inbound.model.QuestionGenerat
 import com.examhelper.api.question_generation.port.inbound.result.GenerateQuestionResult
 import com.examhelper.api.question_generation.port.outbound.FrameSearchPort
 import com.examhelper.api.question_generation.port.outbound.LlmGenerationPort
-import com.examhelper.api.question_generation.port.outbound.QuestionCreationPort
 import com.examhelper.api.question_generation.port.outbound.QuestionGenerationMetricsPort
 import com.examhelper.api.question_generation.port.outbound.QuestionGenerationStepLogStore
 import com.examhelper.api.question_generation.port.outbound.QuestionGenerationStore
@@ -34,6 +33,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Instant
 
 @Service
@@ -42,7 +43,7 @@ class GenerateQuestionService(
     private val stepLogStore: QuestionGenerationStepLogStore,
     private val frameSearchPort: FrameSearchPort,
     private val llmGenerationPort: LlmGenerationPort,
-    private val questionCreationPort: QuestionCreationPort,
+    private val writer: QuestionGenerationWriter,
     private val idGenerator: IdGenerator,
     private val metricsPort: QuestionGenerationMetricsPort,
     private val questionGenerationRequestFactory: QuestionGenerationRequestFactory,
@@ -61,7 +62,7 @@ class GenerateQuestionService(
         questionGenerationStore.save(generation)
         logger.info { "문제 생성 시작: generationId=${generation.id}, quantity=${generation.request.quantity}" }
 
-        applicationScope.launch(dispatcher) { executeInternal(generation) }
+        runAfterCommit { applicationScope.launch(dispatcher) { executeInternal(generation) } }
 
         return GenerateQuestionResult(
             questionGenerationId = generation.id,
@@ -70,6 +71,18 @@ class GenerateQuestionService(
             failCount = 0,
             status = QuestionGenerationStatus.PENDING,
         )
+    }
+
+    // 호출자의 트랜잭션에 참여 중이면 커밋 후에 실행한다. 롤백되면 실행하지 않는다.
+    private fun runAfterCommit(action: () -> Unit) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action()
+            return
+        }
+
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCommit() = action()
+        })
     }
 
     // ── 파이프라인 오케스트레이터 ──────────────────────────────
@@ -81,7 +94,8 @@ class GenerateQuestionService(
             finalizeGeneration(generation, results)
         } catch (e: Exception) {
             logger.error(e) { "문제 생성 중 예외 발생: generationId=${generation.id}" }
-            failAndPublish(generation, "예기치 않은 오류: ${e.message}")
+            // 종료 상태 저장이 롤백되면 DB는 PENDING인데 메모리 객체만 종료 상태이므로 PENDING 사본으로 실패 처리한다
+            failAndPublish(generation.pendingCopy(), "예기치 않은 오류: ${e.message}")
         } finally {
             metricsPort.recordTotalDuration(System.currentTimeMillis() - start)
         }
@@ -165,8 +179,9 @@ class GenerateQuestionService(
         )
 
         val questionId = runWithLog(generation.id, QuestionGenerationStep.QUESTION_CREATION, "index=$index") {
-            questionCreationPort.create(
-                QuestionCreationCommand(
+            writer.createQuestion(
+                generation = generation,
+                command = QuestionCreationCommand(
                     result = llmResult,
                     memberId = generation.memberId,
                     generationId = generation.id,
@@ -180,18 +195,12 @@ class GenerateQuestionService(
                         frameId = referenceFrame.frameId,
                         similarityScore = referenceFrame.similarityScore
                     )
-                )
-            ).questionId
+                ),
+                ordering = index + 1
+            )
         }
             .onFailure { logger.error(it) { "문제 생성 실패: generationId=${generation.id}, index=$index" } }
             .getOrElse { return Result.failure(it) }
-
-        generation.markQuestionGenerated(
-            questionId = questionId,
-            ordering = index + 1
-        )
-
-        domainEventPublisher.publishFrom(generation)
 
         return Result.success(questionId)
     }
@@ -211,17 +220,24 @@ class GenerateQuestionService(
             failureCount = failureCount,
         )
 
-        questionGenerationStore.save(generation)
-
-        domainEventPublisher.publishFrom(generation)
+        writer.saveAndPublish(generation)
     }
 
     // ── 실패 처리 ──────────────────────────────────────────────
     private suspend fun failAndPublish(generation: QuestionGeneration, message: String) {
         generation.fail(message)
-        questionGenerationStore.save(generation)
-        domainEventPublisher.publishFrom(generation)
+        writer.saveAndPublish(generation)
     }
+
+    private fun QuestionGeneration.pendingCopy(): QuestionGeneration = QuestionGeneration.of(
+        id = id,
+        memberId = memberId,
+        request = request,
+        status = QuestionGenerationStatus.PENDING,
+        failureReason = null,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
 
     // ── 스텝 로깅 ──────────────────────────────────────────────
     private suspend fun <T> runWithLog(

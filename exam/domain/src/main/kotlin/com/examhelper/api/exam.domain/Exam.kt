@@ -70,7 +70,7 @@ class Exam private constructor(
     fun markGenerationFinished(result: ExamGenerationResult) {
         require(!result.isPending()) { throw ExamAssertionException.PendingGenerationResult() }
 
-        if (status == ExamStatus.GENERATION_FINISHED || status == ExamStatus.READY) {
+        if (status != ExamStatus.GENERATING) {
             if (generationResult?.generationId == result.generationId) return
         }
 
@@ -88,6 +88,13 @@ class Exam private constructor(
         }
 
         generationResult = result
+
+        // 성공한 문항이 하나도 없으면 문항 없는 시험이 READY가 되지 않도록 실패 처리한다
+        if (result.successCount == 0) {
+            failGeneration("생성에 성공한 문항이 없습니다.")
+            return
+        }
+
         transitionTo(ExamStatus.GENERATION_FINISHED)
 
         tryComplete()

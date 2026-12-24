@@ -11,7 +11,7 @@ class GenerationFailedEvent(
 ) : DomainEvent(
     aggregateId   = generationId.toString(),
     aggregateType = "QuestionGeneration",
-    channel       = EventChannel.INTERNAL,
+    channel       = EventChannel.BOTH,
 ) {
     override val eventType: String = "GenerationFailed"
     override fun topic(): String   = "question-generation.failed"

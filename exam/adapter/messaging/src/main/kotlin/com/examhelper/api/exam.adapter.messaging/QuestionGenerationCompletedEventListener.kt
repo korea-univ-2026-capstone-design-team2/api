@@ -12,7 +12,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.springframework.kafka.annotation.KafkaListener
 import org.springframework.kafka.support.Acknowledgment
 import org.springframework.stereotype.Component
-import org.springframework.transaction.annotation.Transactional
 
 @Component
 class QuestionGenerationCompletedEventListener(
@@ -51,6 +50,7 @@ class QuestionGenerationCompletedEventListener(
                 }
                 else -> {
                     logger.error(ex) { "Failed(QuestionGenerationCompletedEvent), will retry: key=${record.key()}" }
+                    throw ex
                 }
             }
         }
