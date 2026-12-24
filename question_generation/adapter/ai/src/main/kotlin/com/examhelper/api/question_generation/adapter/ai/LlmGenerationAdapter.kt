@@ -1,8 +1,10 @@
 package com.examhelper.api.question_generation.adapter.ai
 
 import com.examhelper.api.infrastructure.retry.RetryExecutor
+import com.examhelper.api.kernel.type.Subject
 import com.examhelper.api.question_generation.adapter.ai.dto.LlmGenerationResponse
 import com.examhelper.api.question_generation.adapter.ai.exception.LlmGenerationException
+import com.examhelper.api.question_generation.adapter.ai.exception.LlmGenerationMappingException
 import com.examhelper.api.question_generation.adapter.ai.mapper.LlmGenerationResponseMapper
 import com.examhelper.api.question_generation.adapter.ai.mapper.LlmTokenUsageMapper
 import com.examhelper.api.question_generation.adapter.ai.metrics.LlmGenerationMetrics
@@ -10,6 +12,7 @@ import com.examhelper.api.question_generation.adapter.ai.policy.LlmRetryProperti
 import com.examhelper.api.question_generation.port.outbound.LlmGenerationPort
 import com.examhelper.api.question_generation.port.outbound.command.LlmGenerationCommand
 import com.examhelper.api.question_generation.port.outbound.result.LlmGenerationResult
+import com.examhelper.api.question_generation.port.outbound.result.LlmTokenUsageResult
 import com.openai.errors.OpenAIIoException
 import com.openai.errors.OpenAIServiceException
 import mu.KotlinLogging
@@ -50,9 +53,14 @@ class LlmGenerationAdapter(
 
     private val logger = KotlinLogging.logger {}
 
-    private val systemPrompt: String = resourceLoader
-        .getResource("classpath:prompts/question-generation.system.prompt")
-        .getContentAsString(Charsets.UTF_8)
+    // 기동 시점에 모두 읽어, 빠진 프롬프트가 있으면 바로 실패한다
+    private val systemPrompts: Map<Subject, String> = Subject.entries.associateWith { subject ->
+        listOf("common", promptName(subject)).joinToString("\n") { name ->
+            resourceLoader
+                .getResource("classpath:prompts/question-generation/$name.system.prompt")
+                .getContentAsString(Charsets.UTF_8)
+        }
+    }
 
     init {
         val options = chatModel.options as? OpenAiChatOptions
@@ -65,61 +73,69 @@ class LlmGenerationAdapter(
 
     // ── 문제 생성 ─────────────────────────────
 
-    override suspend fun generate(command: LlmGenerationCommand): LlmGenerationResult {
+    override suspend fun generate(
+        command: LlmGenerationCommand,
+        onUsage: (LlmTokenUsageResult) -> Unit,
+    ): LlmGenerationResult {
         val measurement = metrics.startGeneration()
 
         try {
             val prompt = Prompt(
-                SystemMessage(systemPrompt),
+                SystemMessage(systemPrompts.getValue(command.generationRequest.subject)),
                 UserMessage(promptAssembler.assembleUserPrompt(command)),
             )
 
-            val result = retryExecutor.execute(retryProperties.llm) {
-                val callResult = callLlm(prompt)
-
-                ParsedLlmResponse(
-                    callResult = callResult,
-                    response = parseResponse(callResult.rawJson),
-                )
+            // 파싱이나 검증에 실패해도 같은 정책으로 다시 생성한다
+            return retryExecutor.execute(retryProperties.llm) {
+                toDomain(parseResponse(callLlm(prompt, onUsage)))
             }
-
-            val usage = tokenUsageMapper.toDomain(
-                result.callResult.model,
-                result.callResult.usage,
-            )
-
-            return responseMapper.toDomain(
-                result.response,
-                usage,
-            )
         } finally {
             measurement.stop()
         }
     }
 
+    private fun promptName(subject: Subject): String =
+        when (subject) {
+            Subject.VERBAL_LOGIC -> "verbal-logic"
+            Subject.DATA_INTERPRETATION -> "data-interpretation"
+            Subject.SITUATIONAL_JUDGMENT -> "situational-judgment"
+        }
+
+    private fun toDomain(response: LlmGenerationResponse): LlmGenerationResult =
+        try {
+            responseMapper.toDomain(response)
+        } catch (ex: LlmGenerationMappingException) {
+            logger.warn { "LLM 응답 검증 실패: ${ex.message}" }
+            throw LlmGenerationException.Retryable.InvalidResponse(ex)
+        }
+
     // ── Non-blocking LLM 호출 ──────────────────
 
-    private suspend fun callLlm(prompt: Prompt): LlmCallResult {
-        return toLlmCallResult(collectLlmStream(prompt))
+    private suspend fun callLlm(
+        prompt: Prompt,
+        onUsage: (LlmTokenUsageResult) -> Unit,
+    ): String {
+        return validatedContent(collectLlmStream(prompt, onUsage))
     }
 
-    private fun toLlmCallResult(result: LlmStreamResult): LlmCallResult {
+    private fun validatedContent(result: LlmStreamResult): String {
         validateFinishReason(result.finishReason)
 
         if (result.content.isBlank()) throw LlmGenerationException.Retryable.EmptyResponse()
 
-        val usage = result.usage ?: throw LlmGenerationException.NonRetryable.MissingUsage()
-        val model = result.model ?: chatModel.options.model?.takeIf { it.isNotBlank() }
-        ?: throw LlmGenerationException.NonRetryable.MissingModel()
+        if (result.usage == null) throw LlmGenerationException.NonRetryable.MissingUsage()
+        if (resolveModel(result.model) == null) throw LlmGenerationException.NonRetryable.MissingModel()
 
-        return LlmCallResult(
-            rawJson = result.content,
-            usage = usage,
-            model = model,
-        )
+        return result.content
     }
 
-    private suspend fun collectLlmStream(prompt: Prompt): LlmStreamResult {
+    private fun resolveModel(responseModel: String?): String? =
+        responseModel ?: chatModel.options.model?.takeIf { it.isNotBlank() }
+
+    private suspend fun collectLlmStream(
+        prompt: Prompt,
+        onUsage: (LlmTokenUsageResult) -> Unit,
+    ): LlmStreamResult {
         val content = StringBuilder()
 
         var usage: Usage? = null
@@ -163,6 +179,11 @@ class LlmGenerationAdapter(
                 totalTokens = usage?.totalTokens,
                 streamCompleted = streamCompleted,
             )
+
+            // 이후 검증에서 버려지는 응답도 비용은 이미 발생했다
+            usage?.let { consumed ->
+                resolveModel(model)?.let { onUsage(tokenUsageMapper.toDomain(it, consumed)) }
+            }
         }
 
         return LlmStreamResult(
@@ -339,21 +360,10 @@ class LlmGenerationAdapter(
         }
     }
 
-    private data class ParsedLlmResponse(
-        val callResult: LlmCallResult,
-        val response: LlmGenerationResponse,
-    )
-
     private data class LlmStreamResult(
         val content: String,
         val usage: Usage?,
         val model: String?,
         val finishReason: String?,
-    )
-
-    private data class LlmCallResult(
-        val rawJson: String,
-        val usage: Usage,
-        val model: String,
     )
 }

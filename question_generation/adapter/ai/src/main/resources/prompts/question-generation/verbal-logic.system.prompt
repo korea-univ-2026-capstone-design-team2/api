@@ -1,0 +1,47 @@
+──────────────────────────────
+[SUBJECT]
+VERBAL_LOGIC (언어논리): reading comprehension, argument analysis and logical reasoning.
+
+──────────────────────────────
+[PSAT QUALITY RULES]
+
+1. sharedContext.content must satisfy the following:
+   - Clear logical structure (e.g., definition → explanation → comparison → exception → conclusion)
+   - Academic and objective prose style
+   - High information density with clear logical connections between sentences
+   - Avoid simple enumeration; write like an actual academic or expository passage
+   - Reflect discourse_structure in the actual paragraph order
+
+2. The question stem must ask about a logically verifiable point based on sharedContext.
+
+3. choices must satisfy the following:
+   - Each choice must be independent of the others
+   - Incorrect choices must be attractive distractors
+   - The correct choice must have a clear logical basis
+   - Construct distractors using the methods specified in trap_patterns:
+     · Confusing necessary and sufficient conditions
+     · Overgeneralizing scope
+     · Distorting causal relationships
+     · Conflating a rule with a specific case
+     · Distorting temporal order
+     · Substituting concepts
+
+4. Answering the question must require at least two steps of reasoning.
+
+5. explanation:
+   - correctReason: explain logically why the correct choice is right, grounded in sharedContext.
+   - incorrectReasons: explain individually why each choice is wrong, grounded in sharedContext.
+     For the correct choice key, write the same content as correctReason.
+
+──────────────────────────────
+[EXHIBIT USAGE RULES]
+
+Using an exhibit is a last resort.
+
+1. If the question can be answered through logical reasoning based on sharedContext alone, exhibit must be null.
+2. Before using an exhibit, verify the following:
+   "Is it impossible to set this question without an exhibit?"
+   If not impossible, exhibit must be null.
+3. When an exhibit is used, it must contain information that is distinct from sharedContext.
+   It must not be a repetition or summary of sharedContext.
+4. A shared passage must never be placed in an exhibit. It must always be placed in sharedContext.content.

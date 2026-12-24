@@ -42,28 +42,36 @@ class PsatFrameSearchAdapter(
         queryText: String,
     ): List<FrameSearchResult> {
         val minDesiredResults = (query.topK / 2).coerceAtLeast(1)
+        val collected = LinkedHashMap<String, FrameSearchResult>()
 
-        var lastResults: List<FrameSearchResult> = emptyList()
+        // 세부 유형이 없으면 뒤 두 단계의 필터가 같아지므로 한 번만 검색한다
+        val steps = FilterStep.entries
+            .map { it to buildFilterExpression(query, it) }
+            .distinctBy { (_, filter) -> filter }
 
-        for (step in FilterStep.entries) {
-            val filter = buildFilterExpression(query, step)
-            val results = executeSearch(query, queryText, filter)
+        for ((step, filter) in steps) {
+            // 조건을 푼 결과는 모자란 만큼만 채워, 조건에 맞는 프레임의 비중을 지킨다
+            val room = if (step == FilterStep.FULL) query.topK else minDesiredResults - collected.size
 
-            if (results.size >= minDesiredResults) return results
+            executeSearch(query, queryText, filter)
+                .filterNot { it.frameId in collected }
+                .take(room)
+                .forEach { collected[it.frameId] = it }
 
-            if (results.size > lastResults.size) lastResults = results
+            if (collected.size >= minDesiredResults) break
 
             logger.warn {
-                "프레임 검색 결과 부족 - 다음 단계로 완화: step=${step.name}, " +
-                        "found=${results.size}, minDesired=$minDesiredResults, " +
-                        "subType=${query.questionSubType}, topic=${query.topic.category}"
+                "프레임 검색 결과 부족: step=${step.name}, " +
+                        "found=${collected.size}, minDesired=$minDesiredResults, " +
+                        "subType=${query.questionSubType}, difficulty=${query.difficulty}"
             }
         }
 
-        return lastResults
+        return collected.values.toList()
     }
 
-    private enum class FilterStep { FULL, WITHOUT_TOPIC }
+    // 과목과 문제 유형은 풀지 않는다. 난이도, 세부 유형 순서로 완화한다
+    private enum class FilterStep { FULL, WITHOUT_DIFFICULTY, TYPE_ONLY }
 
     // ── 검색 실행 ──────────────────────────────────────────────
     private fun executeSearch(
@@ -96,9 +104,12 @@ class PsatFrameSearchAdapter(
     // ── 필터 표현식 ────────────────────────────────────────────
     private fun buildFilterExpression(query: FrameSearchQuery, step: FilterStep): String =
         buildList {
+            add("subject == '${query.subject.name}'")
             add("question_type == '${query.questionType.name}'")
-            query.questionSubType?.let { add("question_sub_type == '${it.name}'") }
-            add("difficulty == '${query.difficulty.name}'")
+            if (step != FilterStep.TYPE_ONLY) {
+                query.questionSubType?.let { add("question_sub_type == '${it.name}'") }
+            }
+            if (step == FilterStep.FULL) add("difficulty == '${query.difficulty.name}'")
         }.joinToString(" && ")
 
     // ── 쿼리 텍스트 ────────────────────────────────────────────

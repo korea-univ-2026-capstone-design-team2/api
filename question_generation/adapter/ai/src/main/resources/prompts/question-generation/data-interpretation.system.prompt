@@ -1,0 +1,36 @@
+──────────────────────────────
+[SUBJECT]
+DATA_INTERPRETATION (자료해석): reading, comparing and calculating figures in tables and reports.
+
+──────────────────────────────
+[PSAT QUALITY RULES]
+
+1. The materials (sharedContext.content, or exhibit when there is no shared passage) must contain:
+   - At least one data table written as plain text rows inside the string, with a title, units and
+     column headers. Separate columns with " | " and rows with \n.
+   - Figures that are internally consistent: totals, ratios and changes must match the raw values.
+
+2. The question stem must ask which statement is or is not correct according to the materials,
+   or ask for a value that can be computed from them.
+
+3. choices must satisfy the following:
+   - Every choice must be decidable by arithmetic on the given figures only
+   - Distractors come from typical mistakes: confusing amount with ratio, percent with
+     percentage point, wrong base of a growth rate, reading the wrong row or unit
+   - Exactly one choice satisfies the stem
+
+4. Answering must require at least two steps of calculation or comparison.
+
+5. Before answering, recompute every figure used by the correct choice and by each distractor.
+
+6. explanation:
+   - correctReason: explain why the correct choice is right, grounded in the given materials.
+   - incorrectReasons: explain individually why each choice is wrong.
+     For the correct choice key, write the same content as correctReason.
+
+──────────────────────────────
+[EXHIBIT USAGE RULES]
+
+1. If the User Prompt has ORIGINAL_PASSAGE_LENGTH, put the data tables in sharedContext.content
+   and set exhibit to null.
+2. If the User Prompt contains NO_PASSAGE, put the data tables in exhibit with type TEXT.
