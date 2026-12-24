@@ -21,12 +21,16 @@ import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.Id
+import jakarta.persistence.Index
 import jakarta.persistence.OneToMany
 import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "questions")
+@Table(
+    name = "questions",
+    indexes = [Index(name = "idx_questions_generation_id", columnList = "generation_id")]
+)
 class QuestionEntity(
     @Id
     val id: Long,
