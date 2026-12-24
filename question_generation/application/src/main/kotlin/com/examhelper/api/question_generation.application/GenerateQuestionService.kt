@@ -25,6 +25,7 @@ import com.examhelper.api.question_generation.port.outbound.command.QuestionCrea
 import com.examhelper.api.question_generation.port.outbound.command.QuestionCreationMetadata
 import com.examhelper.api.question_generation.port.outbound.query.FrameSearchQuery
 import com.examhelper.api.question_generation.port.outbound.result.FrameSearchResult
+import com.examhelper.api.question_generation.port.outbound.result.LlmTokenUsageResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -146,7 +147,6 @@ class GenerateQuestionService(
                 async {
                     generateSingleQuestion(
                         generation = generation,
-                        frames = frames,
                         referenceFrame = referenceFrame,
                         index = index
                     )
@@ -158,7 +158,6 @@ class GenerateQuestionService(
     // ── 단일 문제 생성 ─────────────────────────────────────────
     private suspend fun generateSingleQuestion(
         generation: QuestionGeneration,
-        frames: List<FrameSearchResult>,
         referenceFrame: FrameSearchResult,
         index: Int
     ): Result<QuestionId> {
@@ -168,36 +167,15 @@ class GenerateQuestionService(
             detail = "index=$index"
         ) {
             llmGenerationPort.generate(
-                LlmGenerationCommand(
+                command = LlmGenerationCommand(
                     generationRequest = generation.request,
-                    referenceFrames = frames
-                )
+                    referenceFrames = listOf(referenceFrame)
+                ),
+                onUsage = { usage -> publishTokenUsage(generation, index, usage) }
             )
         }
             .onFailure { logger.error(it) { "LLM 생성 실패: generationId=${generation.id}, index=$index" } }
             .getOrElse { return Result.failure(it) }
-
-        val usage = llmResult.usage
-
-        // 사용량 기록에 실패해도 이미 비용을 들인 문항은 저장한다. 로그의 값으로 나중에 보정할 수 있다
-        try {
-            domainEventPublisher.publish(
-                QuestionGenerationTokenUsedEvent(
-                    generationId = generation.id.value,
-                    memberId = generation.memberId.value,
-                    model = usage.model,
-                    promptTokens = usage.promptTokens,
-                    completionTokens = usage.completionTokens,
-                    totalTokens = usage.totalTokens,
-                    occurredAt = Instant.now()
-                )
-            )
-        } catch (e: Exception) {
-            logger.error(e) {
-                "토큰 사용량 이벤트 저장 실패: generationId=${generation.id}, index=$index, model=${usage.model}, " +
-                        "promptTokens=${usage.promptTokens}, completionTokens=${usage.completionTokens}"
-            }
-        }
 
         val questionId = runWithLog(generation.id, QuestionGenerationStep.QUESTION_CREATION, "index=$index") {
             writer.createQuestion(
@@ -224,6 +202,33 @@ class GenerateQuestionService(
             .getOrElse { return Result.failure(it) }
 
         return Result.success(questionId)
+    }
+
+    // ── 토큰 사용량 ────────────────────────────────────────────
+    private fun publishTokenUsage(
+        generation: QuestionGeneration,
+        index: Int,
+        usage: LlmTokenUsageResult,
+    ) {
+        // 사용량 기록에 실패해도 이미 비용을 들인 문항은 저장한다. 로그의 값으로 나중에 보정할 수 있다
+        try {
+            domainEventPublisher.publish(
+                QuestionGenerationTokenUsedEvent(
+                    generationId = generation.id.value,
+                    memberId = generation.memberId.value,
+                    model = usage.model,
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    totalTokens = usage.totalTokens,
+                    occurredAt = Instant.now()
+                )
+            )
+        } catch (e: Exception) {
+            logger.error(e) {
+                "토큰 사용량 이벤트 저장 실패: generationId=${generation.id}, index=$index, model=${usage.model}, " +
+                        "promptTokens=${usage.promptTokens}, completionTokens=${usage.completionTokens}"
+            }
+        }
     }
 
     // ── 완료 처리 ──────────────────────────────────────────────

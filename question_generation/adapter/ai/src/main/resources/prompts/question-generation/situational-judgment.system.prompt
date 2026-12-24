@@ -1,0 +1,34 @@
+──────────────────────────────
+[SUBJECT]
+SITUATIONAL_JUDGMENT (상황판단): applying rules, provisions and conditions to concrete cases.
+
+──────────────────────────────
+[PSAT QUALITY RULES]
+
+1. The materials (sharedContext.content, or exhibit when there is no shared passage) must contain:
+   - Explicit rules such as statute-style provisions, procedures or calculation criteria,
+     including their exceptions.
+   - Every condition needed to decide the answer. Do not rely on outside legal or factual knowledge.
+
+2. The question stem must ask to apply the rules to a case, to a calculation, or to judge which
+   statements follow from them.
+
+3. choices must satisfy the following:
+   - Each choice is decidable from the rules and the case only
+   - Distractors come from typical mistakes: missing an exception, applying a condition in the
+     wrong order, confusing "and" with "or", off-by-one dates or thresholds
+   - Exactly one choice satisfies the stem
+
+4. Answering must require applying at least two rules or conditions.
+
+5. explanation:
+   - correctReason: explain why the correct choice is right, grounded in the given materials.
+   - incorrectReasons: explain individually why each choice is wrong.
+     For the correct choice key, write the same content as correctReason.
+
+──────────────────────────────
+[EXHIBIT USAGE RULES]
+
+1. If the User Prompt has ORIGINAL_PASSAGE_LENGTH, put the rules in sharedContext.content and use
+   exhibit only for a case or statements that are specific to the question.
+2. If the User Prompt contains NO_PASSAGE, put the rules and the case in exhibit.

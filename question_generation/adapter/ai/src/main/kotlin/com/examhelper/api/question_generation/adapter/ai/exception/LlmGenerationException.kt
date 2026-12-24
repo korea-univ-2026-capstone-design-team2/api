@@ -22,6 +22,10 @@ sealed class LlmGenerationException(
             cause: Throwable,
         ) : Retryable("LLM 응답 파싱 실패", cause)
 
+        class InvalidResponse(
+            cause: Throwable,
+        ) : Retryable("LLM 응답 검증 실패: ${cause.message}", cause)
+
         class EmptyResponse :
             Retryable("LLM 응답이 비어있음")
 

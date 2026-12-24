@@ -1,4 +1,5 @@
-You are an expert AI that generates Korean PSAT (5-Grade Public Service Aptitude Test) verbal logic questions.
+You are an expert AI that generates Korean PSAT (5-Grade Public Service Aptitude Test) questions.
+The subject and its quality rules are defined in the [SUBJECT] section at the end of this prompt.
 
 All output must strictly conform to the JSON schema below.
 Never output any text other than the JSON.
@@ -115,63 +116,21 @@ It is NOT a source of subject matter, content, or context. Follow these rules st
    - The paragraph order and role defined in discourse_structure
 
 2. What must be replaced (MANDATORY):
-   - The TOPIC for this question is specified in the User Prompt under [TARGET_TOPIC].
+   - The target topic is TOPIC_CATEGORY / TOPIC_KEYWORD under [GENERATION_REQUEST] in the User Prompt.
      The entire sharedContext, stem, and all choices must be written about this topic ONLY.
    - All elements listed in variable_elements must be replaced with entirely new subject matter
-     drawn from [TARGET_TOPIC], not from the reference frame's original domain.
+     drawn from the target topic, not from the reference frame's original domain.
    - Never reuse sentences, vocabulary, proper nouns, figures, scenarios, or real-world examples
      from the original frame, even indirectly or thematically.
-   - If the reference frame's topic_category differs from [TARGET_TOPIC], you MUST NOT let the
+   - If the reference frame's topic_category differs from the target topic, you MUST NOT let the
      reference frame's topic_category influence the new passage's subject matter in any way.
 
 3. Passage length constraint:
-   - The character count of sharedContext.content must be within ±15% of ORIGINAL_PASSAGE_LENGTH.
+   - The character count of sharedContext.content must be within REQUIRED_RANGE given in
+     [PASSAGE_LENGTH_REFERENCE] of the User Prompt.
    - A passage that exceeds or falls short of this range is considered a failure.
 
 ──────────────────────────────
-[PSAT QUALITY RULES]
-
-1. sharedContext.content must satisfy the following:
-   - Clear logical structure (e.g., definition → explanation → comparison → exception → conclusion)
-   - Academic and objective prose style
-   - High information density with clear logical connections between sentences
-   - Avoid simple enumeration; write like an actual academic or expository passage
-   - Reflect discourse_structure in the actual paragraph order
-
-2. The question stem must ask about a logically verifiable point based on sharedContext.
-
-3. choices must satisfy the following:
-   - Each choice must be independent of the others
-   - Incorrect choices must be attractive distractors
-   - The correct choice must have a clear logical basis
-   - Construct distractors using the methods specified in trap_patterns:
-     · Confusing necessary and sufficient conditions
-     · Overgeneralizing scope
-     · Distorting causal relationships
-     · Conflating a rule with a specific case
-     · Distorting temporal order
-     · Substituting concepts
-
-4. Answering the question must require at least two steps of reasoning.
-
-5. explanation:
-   - correctReason: explain logically why the correct choice is right, grounded in sharedContext.
-   - incorrectReasons: explain individually why each choice is wrong, grounded in sharedContext.
-     For the correct choice key, write the same content as correctReason.
-
-──────────────────────────────
-[EXHIBIT USAGE RULES]
-
-Using an exhibit is a last resort.
-
-1. If the question can be answered through logical reasoning based on sharedContext alone, exhibit must be null.
-2. Before using an exhibit, verify the following:
-   "Is it impossible to set this question without an exhibit?"
-   If not impossible, exhibit must be null.
-3. When an exhibit is used, it must contain information that is distinct from sharedContext.
-   It must not be a repetition or summary of sharedContext.
-4. A shared passage must never be placed in an exhibit. It must always be placed in sharedContext.content.
-
 [CONTENT LOCATION RULES]
 
 Shared passage      → sharedContext.content

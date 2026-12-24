@@ -27,6 +27,9 @@ spring:
         model: ${OPENAI_CHAT_MODEL}
         stream-options:
           include-usage: true
+        # 문법이 깨진 JSON 응답을 막는다
+        response-format:
+          type: json_object
         max-completion-tokens: ${OPENAI_MAX_COMPLETION_TOKENS:4096}
       embedding:
         api-key: ${OPENAI_API_KEY}
