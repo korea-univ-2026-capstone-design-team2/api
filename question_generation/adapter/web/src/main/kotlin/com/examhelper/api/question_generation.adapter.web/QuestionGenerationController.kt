@@ -1,6 +1,9 @@
 package com.examhelper.api.question_generation.adapter.web
 
 import com.examhelper.api.infrastructure.web.ApiResponse
+import com.examhelper.api.kernel.identifier.MemberId
+import com.examhelper.api.kernel.identifier.QuestionGenerationId
+import com.examhelper.api.question_generation.port.inbound.VerifyGenerationOwnerUseCase
 import com.examhelper.api.question_generation.adapter.web.request.GenerateQuestionReqDto
 import com.examhelper.api.question_generation.adapter.web.request.IngestFrameReqDto
 import com.examhelper.api.question_generation.adapter.web.response.GenerateQuestionResDto
@@ -26,6 +29,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 class QuestionGenerationController(
     private val generateQuestionUseCase: GenerateQuestionUseCase,
     private val ingestFrameUseCase: IngestFrameUseCase,
+    private val verifyGenerationOwnerUseCase: VerifyGenerationOwnerUseCase,
     private val registry: QuestionGenerationEmitterRegistry
 ) {
     // TODO: 코루틴 전환 시 suspend fun + 201 Created 로 변경
@@ -49,6 +53,11 @@ class QuestionGenerationController(
         @PathVariable generationId: String,
         @AuthenticationPrincipal memberId: Long
     ): SseEmitter {
+        verifyGenerationOwnerUseCase.execute(
+            generationId = QuestionGenerationId(generationId.toLong()),
+            memberId = MemberId(memberId),
+        )
+
         val emitter = registry.connect(generationId.toLong())
 
         registry.send(

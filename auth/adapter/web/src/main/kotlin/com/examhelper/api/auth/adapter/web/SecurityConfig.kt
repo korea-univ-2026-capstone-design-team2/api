@@ -1,12 +1,15 @@
 package com.examhelper.api.auth.adapter.web
 
 import com.examhelper.api.auth.port.outbound.JwtTokenProviderPort
+import jakarta.servlet.DispatcherType
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpStatus
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.authentication.HttpStatusEntryPoint
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
 
 @Configuration
@@ -34,8 +37,15 @@ class SecurityConfig(
                 it.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
             }
 
+            // 인증이 필요한 경로를 토큰 없이 호출하면 401
+            .exceptionHandling { it.authenticationEntryPoint(HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)) }
+
             // 4. 출입국 관리소 라우팅 설정
             .authorizeHttpRequests { auth ->
+                // SSE 종료 등 재디스패치에는 JWT 필터가 다시 돌지 않는다 (최초 요청에서 이미 인가됨)
+                auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
+                auth.requestMatchers("/question-generations", "/question-generations/**").authenticated()
+
                 // 로그인이나 최초 회원가입 API는 토큰이 없어도 패스! (누구나 접근 가능)
                 auth.requestMatchers("/auth/**").permitAll()
                 auth.requestMatchers("/swagger-ui/**").permitAll()
