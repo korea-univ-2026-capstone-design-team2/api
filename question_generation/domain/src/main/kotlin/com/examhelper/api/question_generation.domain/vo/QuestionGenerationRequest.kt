@@ -15,11 +15,16 @@ data class QuestionGenerationRequest(
     val quantity: Int,
     val frameSearchTopK: Int
 ) {
+    companion object {
+        const val MAX_QUANTITY = 10
+        const val MAX_FRAME_SEARCH_TOP_K = 10
+    }
+
     init {
-        require(quantity in 1..10) {
+        require(quantity in 1..MAX_QUANTITY) {
             throw GenerationAssertionException.QuantityOutOfRange(quantity)
         }
-        require(frameSearchTopK in 1..10) {
+        require(frameSearchTopK in 1..MAX_FRAME_SEARCH_TOP_K) {
             throw GenerationAssertionException.TopKOutOfRange(frameSearchTopK)
         }
         // question-domain의 QuestionMetadata와 동일한 규칙 재적용

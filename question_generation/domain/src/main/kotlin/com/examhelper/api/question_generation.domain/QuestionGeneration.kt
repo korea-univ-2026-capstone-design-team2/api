@@ -64,16 +64,25 @@ class QuestionGeneration private constructor(
     fun fail(reason: String): QuestionGeneration {
         checkPending()
         status = QuestionGenerationStatus.FAILED
-        failureReason = reason
+        val truncatedReason = truncateReason(reason)
+        failureReason = truncatedReason
         updatedAt = Instant.now()
         addDomainEvent(
             GenerationFailedEvent(
                 generationId = id.value,
-                reason = reason,
+                reason = truncatedReason,
                 occurredAt = updatedAt,
             )
         )
         return this
+    }
+
+    // 저장 컬럼 길이를 넘으면 실패 상태 저장 자체가 실패한다. 서로게이트 쌍이 잘리지 않게 한다
+    private fun truncateReason(reason: String): String {
+        if (reason.length <= MAX_FAILURE_REASON_LENGTH) return reason
+
+        val truncated = reason.take(MAX_FAILURE_REASON_LENGTH)
+        return if (truncated.last().isHighSurrogate()) truncated.dropLast(1) else truncated
     }
 
     // ── 내부 가드 ─────────────────────────────────────────────
@@ -87,6 +96,8 @@ class QuestionGeneration private constructor(
     // ── 팩토리 ───────────────────────────────────────────────
 
     companion object {
+        const val MAX_FAILURE_REASON_LENGTH = 500
+
         fun create(
             id: QuestionGenerationId,
             memberId: MemberId,

@@ -4,6 +4,7 @@ import com.examhelper.api.kernel.core.exception.DomainBusinessException
 import com.examhelper.api.kernel.core.exception.DomainAssertionException
 import mu.KotlinLogging
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -16,6 +17,8 @@ class GlobalExceptionHandler {
     fun handleBusiness(e: DomainBusinessException): ResponseEntity<ApiResponse.Failure> {
         return ResponseEntity
             .status(ErrorStatusHttpMapper.toHttpStatus(e.status))
+            // SSE 요청(Accept: text/event-stream)에도 오류 본문을 쓸 수 있도록 타입을 고정한다
+            .contentType(MediaType.APPLICATION_JSON)
             .body(ApiResponse.Failure(code = e.code, message = e.message))
     }
 

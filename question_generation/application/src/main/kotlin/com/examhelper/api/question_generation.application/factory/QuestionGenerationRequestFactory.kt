@@ -33,7 +33,8 @@ class QuestionGenerationRequestFactory {
                 description = command.topicDescription
             ),
             quantity = command.quantity,
-            frameSearchTopK = command.quantity * 2
+            // 문항 수의 2배를 후보로 검색하되 상한을 넘지 않는다
+            frameSearchTopK = (command.quantity * 2).coerceAtMost(QuestionGenerationRequest.MAX_FRAME_SEARCH_TOP_K)
         )
     }
 
