@@ -10,7 +10,7 @@ sealed class GenerationAssertionException(
     // ── GenerationRequest ──────────────────────────────────────
     class QuantityOutOfRange(quantity: Int) : GenerationAssertionException(
         code = "GENERATION_QUANTITY_OUT_OF_RANGE",
-        message = "생성 수량은 1 이상 20 이하여야 합니다: $quantity",
+        message = "생성 수량은 1 이상 10 이하여야 합니다: $quantity",
     )
 
     class TopKOutOfRange(topK: Int) : GenerationAssertionException(

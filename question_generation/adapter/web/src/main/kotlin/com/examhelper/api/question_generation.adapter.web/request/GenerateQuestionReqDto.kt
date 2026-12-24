@@ -36,7 +36,7 @@ data class GenerateQuestionReqDto(
     val topicDescription: String?,
 
     @field:Min(value = 1, message = "quantity는 1 이상이어야 합니다")
-    @field:Max(value = 20, message = "quantity는 20 이하여야 합니다")
+    @field:Max(value = 10, message = "quantity는 10 이하여야 합니다")
     @Schema(description = "생성할 문항 수", example = "1")
     val quantity: Int
 ) {
